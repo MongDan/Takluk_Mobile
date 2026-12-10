@@ -91,7 +91,7 @@ Catatan:
 - Tombol **Simulasi Bayar Lunas** memanggil webhook dengan
   `signature_key=mock_signature_test`, yang hanya diterima backend ketika
   `NODE_ENV=development`.
-- Harga langganan mengikuti backend: **Rp25.000/bulan**.
+- Harga langganan mengikuti backend: **Rp20.000/bulan**.
 
 ## 5. Struktur Singkat
 

@@ -31,6 +31,19 @@ class ApiClient {
       final response = await call();
       return _unwrap(response);
     } on DioException catch (error) {
+      // Retry SATU KALI hanya untuk connectionError. Pada jenis error ini
+      // request nyaris pasti belum sampai ke server (gagal di tahap koneksi),
+      // jadi aman diulang — membantu kasus WiFi/flaky sesaat yang membuat
+      // "Postman OK tapi aplikasi gagal terhubung". Timeout TIDAK di-retry
+      // karena request bisa saja sudah terkirim (berisiko OTP ganda).
+      if (error.type == DioExceptionType.connectionError) {
+        try {
+          final response = await call();
+          return _unwrap(response);
+        } on DioException catch (retryError) {
+          throw ApiException.fromDio(retryError);
+        }
+      }
       throw ApiException.fromDio(error);
     }
   }

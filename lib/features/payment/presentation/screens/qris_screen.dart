@@ -306,7 +306,7 @@ class _QrisScreenState extends ConsumerState<QrisScreen> {
                     ),
                   const SizedBox(height: 16),
                   Text(
-                    'Total Tagihan: Rp${_formatRupiah(_transaction?.finalAmount ?? 25000)}',
+                    'Total Tagihan: Rp${_formatRupiah(_transaction?.finalAmount ?? 20000)}',
                     style: const TextStyle(
                       fontFamily: 'Poppins',
                       fontSize: 16,

@@ -36,6 +36,12 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
   String? _error;
   Timer? _debounce;
 
+  /// Apakah user sedang memakai pencarian / filter apa pun.
+  bool get _hasActiveFilter =>
+      _searchController.text.trim().isNotEmpty ||
+      _selectedCourseId != null ||
+      _selectedCategory != null;
+
   @override
   void initState() {
     super.initState();
@@ -58,14 +64,17 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
       );
       if (!mounted) return;
       setState(() {
-        _results = results;
+        // Backend hanya boleh menampilkan video yang sudah published.
+        _results = results.where((video) => video.isPublished).toList();
         _isLoading = false;
       });
     } catch (error) {
       if (!mounted) return;
       setState(() {
         _isLoading = false;
-        _error = error.toString();
+        _error = error is ApiException
+            ? error.message
+            : 'Gagal memuat katalog materi. Periksa koneksi lalu coba lagi.';
       });
     }
   }
@@ -247,19 +256,27 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
                   : _results.isEmpty
                   ? EmptyState(
                       useLottie: true,
-                      icon: LucideIcons.searchX,
-                      title: 'Materi Tidak Ditemukan',
-                      subtitle:
-                          'Coba ganti kata kunci atau reset filter mata kuliah di atas',
-                      actionLabel: 'Reset Pencarian',
-                      onAction: () {
-                        setState(() {
-                          _searchController.clear();
-                          _selectedCourseId = null;
-                          _selectedCategory = null;
-                          _performSearch();
-                        });
-                      },
+                      icon: _hasActiveFilter
+                          ? LucideIcons.searchX
+                          : LucideIcons.bookOpen,
+                      title: _hasActiveFilter
+                          ? 'Materi Tidak Ditemukan'
+                          : 'Katalog Masih Kosong',
+                      subtitle: _hasActiveFilter
+                          ? 'Coba ganti kata kunci atau reset filter mata kuliah di atas'
+                          : 'Belum ada video yang dipublikasikan tutor. Materi baru akan muncul di sini setelah siap.',
+                      actionLabel:
+                          _hasActiveFilter ? 'Reset Pencarian' : 'Muat Ulang',
+                      onAction: _hasActiveFilter
+                          ? () {
+                              setState(() {
+                                _searchController.clear();
+                                _selectedCourseId = null;
+                                _selectedCategory = null;
+                                _performSearch();
+                              });
+                            }
+                          : _performSearch,
                     )
                   : ListView.builder(
                       padding: const EdgeInsets.fromLTRB(

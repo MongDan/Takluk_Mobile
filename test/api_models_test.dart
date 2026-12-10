@@ -199,9 +199,9 @@ void main() {
     test('membaca respons POST /api/payments/qris', () {
       final tx = TransactionModel.fromJson({
         'invoice_number': 'INV-TKL-20261114-UPH55',
-        'base_amount': 25000,
+        'base_amount': 20000,
         'discount_amount': 10000,
-        'final_amount': 15000,
+        'final_amount': 10000,
         'voucher_code': 'PANAM10',
         'payment_status': 'PENDING',
         'qris_string': '000201...',
@@ -210,7 +210,8 @@ void main() {
       });
 
       expect(tx.id, tx.invoiceNumber);
-      expect(tx.finalAmount, 15000);
+      expect(tx.baseAmount, 20000);
+      expect(tx.finalAmount, 10000);
       expect(tx.discountAmount, 10000);
       expect(tx.paymentStatus, PaymentStatus.PENDING);
       expect(tx.qrisString, isNotNull);

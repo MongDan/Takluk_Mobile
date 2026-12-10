@@ -14,7 +14,7 @@ class PaymentRepository {
 
   PaymentRepository(this._api);
 
-  /// `POST /api/payments/qris` — buat invoice & Dynamic QRIS Rp25.000.
+  /// `POST /api/payments/qris` — buat invoice & Dynamic QRIS Rp20.000.
   /// Voucher divalidasi sepenuhnya oleh backend.
   Future<TransactionModel> createQris({String? voucherCode}) async {
     final data = await _api.post(

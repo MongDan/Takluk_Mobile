@@ -6,7 +6,15 @@ import '../config/app_config.dart';
 import '../constants/app_constants.dart';
 
 final secureStorageProvider = Provider<FlutterSecureStorage>((ref) {
-  return const FlutterSecureStorage();
+  // Default flutter_secure_storage (Android): aman & tidak butuh keystore
+  // EncryptedSharedPreferences. Jangan pakai resetOnError: true karena bisa
+  // menghapus token saat terjadi error sekali.
+  return const FlutterSecureStorage(
+    aOptions: AndroidOptions(
+      encryptedSharedPreferences: false,
+      resetOnError: false,
+    ),
+  );
 });
 
 /// Dio client tunggal untuk seluruh aplikasi.
@@ -72,9 +80,19 @@ class AuthInterceptor extends Interceptor {
     RequestOptions options,
     RequestInterceptorHandler handler,
   ) async {
-    final storage = _ref.read(secureStorageProvider);
-    final token = await storage.read(key: StorageKeys.jwtToken);
-    final deviceId = await storage.read(key: StorageKeys.deviceId);
+    String? token;
+    String? deviceId;
+    try {
+      final storage = _ref.read(secureStorageProvider);
+      token = await storage.read(key: StorageKeys.jwtToken);
+      deviceId = await storage.read(key: StorageKeys.deviceId);
+    } catch (e) {
+      // Kegagalan membaca penyimpanan lokal TIDAK boleh menggagalkan request.
+      // Request tanpa token tetap boleh berjalan (mis. request-otp).
+      if (kDebugMode) {
+        debugPrint('⚠ AuthInterceptor: baca secure storage gagal: $e');
+      }
+    }
 
     if (token != null && token.isNotEmpty) {
       options.headers['Authorization'] = 'Bearer $token';

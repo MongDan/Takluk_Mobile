@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../../../../core/config/app_config.dart';
+import '../../../../core/network/api_exception.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/widgets/video_row_card.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
@@ -210,24 +211,43 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ),
               const SizedBox(height: 12),
               courses.when(
-                data: (list) => SizedBox(
-                  height: 136,
-                  child: ListView.separated(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(horizontal: 20),
-                    itemCount: list.length,
-                    separatorBuilder: (_, __) => const SizedBox(width: 12),
-                    itemBuilder: (_, i) => _CourseCard(
-                      course: list[i],
-                      onTap: () => context.go('/explore'),
+                data: (list) {
+                  if (list.isEmpty) {
+                    return _buildCatalogEmptyCard(
+                      icon: LucideIcons.bookOpen,
+                      title: 'Katalog belum tersedia',
+                      subtitle:
+                          'Belum ada mata kuliah yang dipublikasikan tutor. Coba lagi nanti.',
+                      onRetry: () => ref.invalidate(coursesProvider),
+                    );
+                  }
+                  return SizedBox(
+                    height: 136,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                      itemCount: list.length,
+                      separatorBuilder: (_, __) => const SizedBox(width: 12),
+                      itemBuilder: (_, i) => _CourseCard(
+                        course: list[i],
+                        onTap: () => context.go('/explore'),
+                      ),
                     ),
-                  ),
-                ),
+                  );
+                },
                 loading: () => const SizedBox(
                   height: 120,
                   child: Center(child: CircularProgressIndicator()),
                 ),
-                error: (e, _) => const SizedBox.shrink(),
+                error: (e, _) => _buildCatalogEmptyCard(
+                  icon: LucideIcons.wifiOff,
+                  title: 'Gagal memuat katalog mata kuliah',
+                  subtitle: e is ApiException
+                      ? e.message
+                      : 'Periksa koneksi internet lalu coba lagi.',
+                  onRetry: () => ref.invalidate(coursesProvider),
+                  isError: true,
+                ),
               ),
               const SizedBox(height: 24),
 
@@ -237,36 +257,57 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ),
               const SizedBox(height: 10),
               popularVideos.when(
-                data: (list) => Column(
-                  children: list
-                      .map(
-                        (v) => Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 20),
-                          child: VideoRowCard(
-                            title: v.title,
-                            subtitle: '${v.courseName} • ${v.category.label}',
-                            duration: v.formattedDuration,
-                            symbol: v.courseSymbol ?? '',
-                            isLocked:
-                                !v.isFree && !(user?.isSubscribed ?? false),
-                            isFree: v.isFree,
-                            onTap: () {
-                              if (v.isFree || (user?.isSubscribed ?? false)) {
-                                context.push('/player/${v.id}');
-                              } else {
-                                context.push('/checkout');
-                              }
-                            },
+                data: (list) {
+                  final visible =
+                      list.where((video) => video.isPublished).toList();
+                  if (visible.isEmpty) {
+                    return _buildCatalogEmptyCard(
+                      icon: LucideIcons.flame,
+                      title: 'Belum ada bedah soal',
+                      subtitle:
+                          'Video rekomendasi akan tampil di sini setelah tutor mempublikasikannya.',
+                      onRetry: () => ref.invalidate(popularVideosProvider),
+                    );
+                  }
+                  return Column(
+                    children: visible
+                        .map(
+                          (v) => Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 20),
+                            child: VideoRowCard(
+                              title: v.title,
+                              subtitle: '${v.courseName} • ${v.category.label}',
+                              duration: v.formattedDuration,
+                              symbol: v.courseSymbol ?? '',
+                              isLocked:
+                                  !v.isFree && !(user?.isSubscribed ?? false),
+                              isFree: v.isFree,
+                              onTap: () {
+                                if (v.isFree || (user?.isSubscribed ?? false)) {
+                                  context.push('/player/${v.id}');
+                                } else {
+                                  context.push('/checkout');
+                                }
+                              },
+                            ),
                           ),
-                        ),
-                      )
-                      .toList(),
-                ),
+                        )
+                        .toList(),
+                  );
+                },
                 loading: () => const SizedBox(
                   height: 80,
                   child: Center(child: CircularProgressIndicator()),
                 ),
-                error: (e, _) => const SizedBox.shrink(),
+                error: (e, _) => _buildCatalogEmptyCard(
+                  icon: LucideIcons.wifiOff,
+                  title: 'Gagal memuat rekomendasi video',
+                  subtitle: e is ApiException
+                      ? e.message
+                      : 'Periksa koneksi internet lalu coba lagi.',
+                  onRetry: () => ref.invalidate(popularVideosProvider),
+                  isError: true,
+                ),
               ),
               const SizedBox(height: 20),
 
@@ -320,6 +361,85 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  /// Kartu status untuk katalog yang kosong / gagal dimuat, supaya user tahu
+  /// bahwa backend belum mengembalikan video (bukan sekadar halaman kosong).
+  Widget _buildCatalogEmptyCard({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required VoidCallback onRetry,
+    bool isError = false,
+  }) {
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 20),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: TaklukColors.surface,
+        borderRadius: TaklukRadius.cardBR,
+        border: Border.all(
+          color:
+              isError ? TaklukColors.error.withOpacity(0.35) : TaklukColors.line,
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            icon,
+            size: 22,
+            color: isError ? TaklukColors.error : TaklukColors.muted,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    fontFamily: 'Poppins',
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: TaklukColors.ink,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  style: const TextStyle(
+                    fontFamily: 'Poppins',
+                    fontSize: 11,
+                    color: TaklukColors.muted,
+                    height: 1.4,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          GestureDetector(
+            onTap: onRetry,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: TaklukColors.tint,
+                borderRadius: BorderRadius.circular(50),
+              ),
+              child: const Text(
+                'Muat Ulang',
+                style: TextStyle(
+                  fontFamily: 'Poppins',
+                  fontSize: 10,
+                  fontWeight: FontWeight.w700,
+                  color: TaklukColors.primary,
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

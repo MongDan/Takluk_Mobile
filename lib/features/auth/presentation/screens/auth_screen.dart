@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -10,6 +10,7 @@ import '../../../../core/constants/enums.dart';
 import '../../../../core/widgets/takluk_button.dart';
 import '../../../../core/widgets/takluk_input.dart';
 import '../../../../core/widgets/takluk_logo.dart';
+import '../../../../core/widgets/takluk_otp_field.dart';
 import '../../../../core/widgets/takluk_segmented_control.dart';
 import '../../../../core/widgets/takluk_toast.dart';
 import '../providers/auth_provider.dart';
@@ -104,6 +105,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
         _otpError = null;
       });
       _startOtpCooldown();
+      _focusOtpInput();
       TaklukToast.show(
         context,
         'Kode OTP terkirim ke $_currentEmail',
@@ -116,6 +118,19 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
         isError: true,
       );
     }
+  }
+
+  void _focusOtpInput() {
+    // Tunggu layout selesai supaya TextField benar-benar terpasang,
+    // lalu minta fokus + paksa keyboard muncul (perbaikan di Android
+    // yang kadang keyboard tidak otomatis terbuka).
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _otpFocusNode.requestFocus();
+      if (_otpFocusNode.hasFocus) {
+        SystemChannels.textInput.invokeMethod<void>('TextInput.show');
+      }
+    });
   }
 
   void _startOtpCooldown() {
@@ -155,6 +170,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
         _otpError = null;
       });
       _startOtpCooldown();
+      _focusOtpInput();
       TaklukToast.show(
         context,
         'Kode OTP baru terkirim ke $_currentEmail',
@@ -260,11 +276,35 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                       onChanged: (i) => setState(() => _tabIndex = i),
                     ),
                     const SizedBox(height: 20),
-                    AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 200),
-                      child: _tabIndex == 0
-                          ? _buildLoginForm()
-                          : _buildRegisterForm(),
+                    AnimatedSize(
+                      duration: const Duration(milliseconds: 340),
+                      curve: Curves.easeInOutCubic,
+                      alignment: Alignment.topCenter,
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 340),
+                        switchInCurve: Curves.easeOutCubic,
+                        switchOutCurve: Curves.easeInCubic,
+                        transitionBuilder: (child, animation) {
+                          final curved = CurvedAnimation(
+                            parent: animation,
+                            curve: Curves.easeOutCubic,
+                            reverseCurve: Curves.easeInCubic,
+                          );
+                          return FadeTransition(
+                            opacity: curved,
+                            child: SlideTransition(
+                              position: Tween<Offset>(
+                                begin: const Offset(0, 0.06),
+                                end: Offset.zero,
+                              ).animate(curved),
+                              child: child,
+                            ),
+                          );
+                        },
+                        child: _tabIndex == 0
+                            ? _buildLoginForm()
+                            : _buildRegisterForm(),
+                      ),
                     ),
                     const SizedBox(height: 20),
                     TaklukButton(
@@ -450,24 +490,36 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
 
   Widget _buildOtpSection(AuthState authState) {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        // Tombol kembali ke form email
         GestureDetector(
-          onTap: () => setState(() {
-            _showOtp = false;
-            _otpController.clear();
-            _otpError = null;
-          }),
+          onTap: () {
+            _otpFocusNode.unfocus();
+            setState(() {
+              _showOtp = false;
+              _otpController.clear();
+              _otpError = null;
+            });
+          },
           child: Row(
             mainAxisSize: MainAxisSize.min,
-            children: const [
-              Icon(
-                LucideIcons.arrowLeft,
-                size: 18,
-                color: TaklukColors.primary,
+            children: [
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: TaklukColors.tint,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Icon(
+                  LucideIcons.arrowLeft,
+                  size: 18,
+                  color: TaklukColors.primary,
+                ),
               ),
-              SizedBox(width: 6),
-              Text(
+              const SizedBox(width: 10),
+              const Text(
                 'Ganti Email',
                 style: TextStyle(
                   fontFamily: 'Poppins',
@@ -479,9 +531,10 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
             ],
           ),
         ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 24),
         const Text(
           'Verifikasi Email OTP',
+          textAlign: TextAlign.center,
           style: TextStyle(
             fontFamily: 'Poppins',
             fontSize: 20,
@@ -489,157 +542,42 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
             color: TaklukColors.ink,
           ),
         ),
-        const SizedBox(height: 14),
-
-        // Kartu notifikasi email terkirim
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: TaklukColors.success.withOpacity(0.06),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: TaklukColors.success.withOpacity(0.25)),
-          ),
-          child: Row(
+        const SizedBox(height: 6),
+        Text.rich(
+          TextSpan(
+            text: 'Masukkan 6 digit kode yang dikirim ke ',
+            style: const TextStyle(
+              fontFamily: 'Poppins',
+              fontSize: 13,
+              color: TaklukColors.muted,
+            ),
             children: [
-              Container(
-                width: 42,
-                height: 42,
-                decoration: BoxDecoration(
-                  color: TaklukColors.success.withOpacity(0.12),
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(
-                  LucideIcons.mailCheck,
-                  color: TaklukColors.success,
-                  size: 22,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Kode OTP terkirim',
-                      style: TextStyle(
-                        fontFamily: 'Poppins',
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
-                        color: TaklukColors.ink,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      'Cek inbox atau folder spam untuk kode 6 digit dari Takluk via $_currentEmail',
-                      style: const TextStyle(
-                        fontFamily: 'Poppins',
-                        fontSize: 12,
-                        color: TaklukColors.muted,
-                        height: 1.4,
-                      ),
-                    ),
-                  ],
+              TextSpan(
+                text: _currentEmail,
+                style: const TextStyle(
+                  fontFamily: 'Poppins',
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: TaklukColors.ink,
                 ),
               ),
             ],
           ),
+          textAlign: TextAlign.center,
         ),
         const SizedBox(height: 24),
-        Row(
-          children: List.generate(6, (index) {
-            final hasChar = _otpController.text.length > index;
-            final isCurrent = _otpController.text.length == index;
-            return Expanded(
-              child: Padding(
-                padding: EdgeInsets.only(right: index == 5 ? 0 : 8),
-                child: GestureDetector(
-                  onTap: () => _otpFocusNode.requestFocus(),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 180),
-                    height: 54,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: TaklukColors.surface,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                        color: _otpError != null
-                            ? TaklukColors.error
-                            : (isCurrent
-                                  ? TaklukColors.primary
-                                  : (hasChar
-                                        ? TaklukColors.primary.withOpacity(0.45)
-                                        : TaklukColors.line)),
-                        width: isCurrent ? 2 : 1.2,
-                      ),
-                      boxShadow: isCurrent
-                          ? [
-                              BoxShadow(
-                                color: TaklukColors.primary.withOpacity(0.14),
-                                blurRadius: 10,
-                                offset: const Offset(0, 3),
-                              ),
-                            ]
-                          : null,
-                    ),
-                    child: Stack(
-                      alignment: Alignment.center,
-                      children: [
-                        Text(
-                          hasChar ? _otpController.text[index] : '',
-                          style: const TextStyle(
-                            fontFamily: 'Poppins',
-                            fontSize: 22,
-                            fontWeight: FontWeight.w700,
-                            color: TaklukColors.ink,
-                          ),
-                        ),
-                        if (isCurrent && !hasChar && _otpError == null)
-                          Positioned(
-                            bottom: 10,
-                            child: Container(
-                              width: 14,
-                              height: 2,
-                              decoration: BoxDecoration(
-                                color: TaklukColors.primary.withOpacity(0.8),
-                                borderRadius: BorderRadius.circular(2),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            );
-          }),
+        TaklukOtpField(
+          controller: _otpController,
+          focusNode: _otpFocusNode,
+          errorText: _otpError,
+          onChanged: (v) {
+            setState(() => _otpError = null);
+            if (v.length == 6) {
+              _handleVerifyOtp();
+            }
+          },
         ),
-        // TextField tersembunyi penampung input (font & kursor transparan)
-        SizedBox(
-          height: 1,
-          child: Opacity(
-            opacity: 0,
-            child: TextField(
-              controller: _otpController,
-              focusNode: _otpFocusNode,
-              autofocus: true,
-              keyboardType: TextInputType.number,
-              maxLength: 6,
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-              showCursor: false,
-              cursorColor: Colors.transparent,
-              enableInteractiveSelection: false,
-              style: const TextStyle(fontSize: 1, color: Colors.transparent),
-              onChanged: (v) {
-                setState(() => _otpError = null);
-                if (v.length == 6) {
-                  _handleVerifyOtp();
-                }
-              },
-              decoration: const InputDecoration.collapsed(hintText: ''),
-            ),
-          ),
-        ),
-        const SizedBox(height: 18),
+        const SizedBox(height: 16),
 
         // Kirim ulang kode OTP
         Row(

@@ -68,8 +68,8 @@ class AppConfig {
   // Networking
   static const Duration apiTimeout = Duration(seconds: 30);
 
-  // Pricing (harus sama dengan backend: Rp25.000/bulan)
-  static const int subscriptionPrice = 25000;
+  // Pricing (harus sama dengan backend: Rp20.000/bulan)
+  static const int subscriptionPrice = 20000;
   static const int qrisTimerMinutes = 15;
 
   // Video
