@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../../../../core/config/app_config.dart';
+import '../../../../core/network/api_exception.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/widgets/takluk_shimmer.dart';
 import '../../../../core/widgets/video_row_card.dart';
@@ -30,12 +31,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   void _startCountdown() {
     _updateCountdown();
-    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) => _updateCountdown());
+    _countdownTimer = Timer.periodic(
+      const Duration(seconds: 1),
+      (_) => _updateCountdown(),
+    );
   }
 
   void _updateCountdown() {
     final diff = AppConfig.nextExamDate.difference(DateTime.now());
-    if (mounted) setState(() => _countdown = diff.isNegative ? Duration.zero : diff);
+    if (mounted) {
+      setState(() => _countdown = diff.isNegative ? Duration.zero : diff);
+    }
   }
 
   @override
@@ -108,7 +114,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         ),
                         child: Center(
                           child: Text(
-                            user?.fullName.isNotEmpty == true ? user!.fullName[0].toUpperCase() : 'A',
+                            user?.fullName.isNotEmpty == true
+                                ? user!.fullName[0].toUpperCase()
+                                : 'A',
                             style: const TextStyle(
                               fontFamily: 'Poppins',
                               fontSize: 18,
@@ -128,7 +136,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 child: GestureDetector(
                   onTap: () => context.go('/explore'),
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 14,
+                    ),
                     decoration: BoxDecoration(
                       color: TaklukColors.surface,
                       borderRadius: TaklukRadius.cardBR,
@@ -143,7 +154,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     ),
                     child: Row(
                       children: [
-                        const Icon(LucideIcons.search, size: 18, color: TaklukColors.muted),
+                        const Icon(
+                          LucideIcons.search,
+                          size: 18,
+                          color: TaklukColors.muted,
+                        ),
                         const SizedBox(width: 12),
                         Text(
                           'Cari materi Kalkulus, Statistika, UTS…',
@@ -175,66 +190,119 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               if (continueWatching.valueOrNull?.isNotEmpty ?? false) ...[
                 _sectionHeader('Lanjut Menonton', icon: LucideIcons.playCircle),
                 const SizedBox(height: 10),
-                ...continueWatching.value!.map((wh) => Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20),
-                  child: VideoRowCard(
-                    title: wh.videoTitle ?? 'Video Materi',
-                    subtitle: wh.courseName ?? '',
-                    duration: _formatDuration(wh.videoDurationSeconds ?? 0),
-                    symbol: wh.courseSymbol ?? '∫',
-                    progress: wh.progress,
-                    onTap: () => context.push('/player/${wh.videoId}'),
+                ...continueWatching.value!.map(
+                  (wh) => Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    child: VideoRowCard(
+                      title: wh.videoTitle ?? 'Video Materi',
+                      subtitle: wh.courseName ?? '',
+                      duration: _formatDuration(wh.videoDurationSeconds ?? 0),
+                      symbol: wh.courseSymbol ?? '∫',
+                      progress: wh.progress,
+                      onTap: () => context.push('/player/${wh.videoId}'),
+                    ),
                   ),
-                )),
+                ),
                 const SizedBox(height: 20),
               ],
 
-              _sectionHeader('Katalog Mata Kuliah Momok', icon: LucideIcons.bookOpen),
+              _sectionHeader(
+                'Katalog Mata Kuliah Momok',
+                icon: LucideIcons.bookOpen,
+              ),
               const SizedBox(height: 12),
               courses.when(
-                data: (list) => SizedBox(
-                  height: 136,
-                  child: ListView.separated(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(horizontal: 20),
-                    itemCount: list.length,
-                    separatorBuilder: (_, __) => const SizedBox(width: 12),
-                    itemBuilder: (_, i) => _CourseCard(
-                      course: list[i],
-                      onTap: () => context.go('/explore'),
+                data: (list) {
+                  if (list.isEmpty) {
+                    return _buildCatalogEmptyCard(
+                      icon: LucideIcons.bookOpen,
+                      title: 'Katalog belum tersedia',
+                      subtitle:
+                          'Belum ada mata kuliah yang dipublikasikan tutor. Coba lagi nanti.',
+                      onRetry: () => ref.invalidate(coursesProvider),
+                    );
+                  }
+                  return SizedBox(
+                    height: 136,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                      itemCount: list.length,
+                      separatorBuilder: (_, __) => const SizedBox(width: 12),
+                      itemBuilder: (_, i) => _CourseCard(
+                        course: list[i],
+                        onTap: () => context.go('/explore'),
+                      ),
                     ),
-                  ),
-                ),
+                  );
+                },
                 loading: () => TaklukShimmer.courseCards(),
-                error: (e, _) => const SizedBox.shrink(),
+                error: (e, _) => _buildCatalogEmptyCard(
+                  icon: LucideIcons.wifiOff,
+                  title: 'Gagal memuat katalog mata kuliah',
+                  subtitle: e is ApiException
+                      ? e.message
+                      : 'Periksa koneksi internet lalu coba lagi.',
+                  onRetry: () => ref.invalidate(coursesProvider),
+                  isError: true,
+                ),
               ),
               const SizedBox(height: 24),
 
-              _sectionHeader('Rekomendasi Bedah Soal Populer', icon: LucideIcons.flame),
+              _sectionHeader(
+                'Rekomendasi Bedah Soal Populer',
+                icon: LucideIcons.flame,
+              ),
               const SizedBox(height: 10),
               popularVideos.when(
-                data: (list) => Column(
-                  children: list.map((v) => Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 20),
-                    child: VideoRowCard(
-                      title: v.title,
-                      subtitle: '${v.courseName} • ${v.category.label}',
-                      duration: v.formattedDuration,
-                      symbol: v.courseSymbol ?? '',
-                      isLocked: !v.isFree && !(user?.isSubscribed ?? false),
-                      isFree: v.isFree,
-                      onTap: () {
-                        if (v.isFree || (user?.isSubscribed ?? false)) {
-                          context.push('/player/${v.id}');
-                        } else {
-                          context.push('/checkout');
-                        }
-                      },
-                    ),
-                  )).toList(),
-                ),
+                data: (list) {
+                  final visible =
+                      list.where((video) => video.isPublished).toList();
+                  if (visible.isEmpty) {
+                    return _buildCatalogEmptyCard(
+                      icon: LucideIcons.flame,
+                      title: 'Belum ada bedah soal',
+                      subtitle:
+                          'Video rekomendasi akan tampil di sini setelah tutor mempublikasikannya.',
+                      onRetry: () => ref.invalidate(popularVideosProvider),
+                    );
+                  }
+                  return Column(
+                    children: visible
+                        .map(
+                          (v) => Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 20),
+                            child: VideoRowCard(
+                              title: v.title,
+                              subtitle: '${v.courseName} • ${v.category.label}',
+                              duration: v.formattedDuration,
+                              symbol: v.courseSymbol ?? '',
+                              isLocked:
+                                  !v.isFree && !(user?.isSubscribed ?? false),
+                              isFree: v.isFree,
+                              onTap: () {
+                                if (v.isFree || (user?.isSubscribed ?? false)) {
+                                  context.push('/player/${v.id}');
+                                } else {
+                                  context.push('/checkout');
+                                }
+                              },
+                            ),
+                          ),
+                        )
+                        .toList(),
+                  );
+                },
                 loading: () => TaklukShimmer.videoRows(count: 3),
-                error: (e, _) => const SizedBox.shrink(),
+                error: (e, _) => _buildCatalogEmptyCard(
+                  icon: LucideIcons.wifiOff,
+                  title: 'Gagal memuat rekomendasi video',
+                  subtitle: e is ApiException
+                      ? e.message
+                      : 'Periksa koneksi internet lalu coba lagi.',
+                  onRetry: () => ref.invalidate(popularVideosProvider),
+                  isError: true,
+                ),
               ),
               const SizedBox(height: 20),
 
@@ -244,7 +312,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ),
               const SizedBox(height: 24),
 
-              _sectionHeader('Layanan Offline Panam Academy Hub', icon: LucideIcons.store),
+              _sectionHeader(
+                'Layanan Offline Panam Academy Hub',
+                icon: LucideIcons.store,
+              ),
               const SizedBox(height: 12),
               hubServices.when(
                 data: (catalog) => SizedBox(
@@ -286,6 +357,85 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
+  /// Kartu status untuk katalog yang kosong / gagal dimuat, supaya user tahu
+  /// bahwa backend belum mengembalikan video (bukan sekadar halaman kosong).
+  Widget _buildCatalogEmptyCard({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required VoidCallback onRetry,
+    bool isError = false,
+  }) {
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 20),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: TaklukColors.surface,
+        borderRadius: TaklukRadius.cardBR,
+        border: Border.all(
+          color:
+              isError ? TaklukColors.error.withOpacity(0.35) : TaklukColors.line,
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            icon,
+            size: 22,
+            color: isError ? TaklukColors.error : TaklukColors.muted,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    fontFamily: 'Poppins',
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: TaklukColors.ink,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  style: const TextStyle(
+                    fontFamily: 'Poppins',
+                    fontSize: 11,
+                    color: TaklukColors.muted,
+                    height: 1.4,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          GestureDetector(
+            onTap: onRetry,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: TaklukColors.tint,
+                borderRadius: BorderRadius.circular(50),
+              ),
+              child: const Text(
+                'Muat Ulang',
+                style: TextStyle(
+                  fontFamily: 'Poppins',
+                  fontSize: 10,
+                  fontWeight: FontWeight.w700,
+                  color: TaklukColors.primary,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildSubscriptionCard(user) {
     final isSubscribed = user?.isSubscribed ?? false;
     return GestureDetector(
@@ -313,7 +463,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
                   decoration: BoxDecoration(
                     color: isSubscribed ? TaklukColors.accent : Colors.white24,
                     borderRadius: BorderRadius.circular(50),
@@ -378,7 +531,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             if (!isSubscribed) ...[
               const SizedBox(height: 14),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 8,
+                ),
                 decoration: BoxDecoration(
                   color: TaklukColors.accent,
                   borderRadius: BorderRadius.circular(50),
@@ -418,6 +574,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final days = _countdown.inDays;
     final hours = _countdown.inHours % 24;
     final minutes = _countdown.inMinutes % 60;
+    final seconds = _countdown.inSeconds % 60;
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -434,7 +591,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               color: TaklukColors.accent.withOpacity(0.15),
               shape: BoxShape.circle,
             ),
-            child: const Icon(LucideIcons.clock, color: TaklukColors.accent, size: 24),
+            child: const Icon(
+              LucideIcons.clock,
+              color: TaklukColors.accent,
+              size: 24,
+            ),
           ),
           const SizedBox(width: 14),
           Expanded(
@@ -461,6 +622,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 ),
                 const SizedBox(height: 8),
                 Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     _CountdownBox(value: days.toString(), label: 'Hari'),
                     const SizedBox(width: 8),
@@ -472,6 +634,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     _CountdownBox(
                       value: minutes.toString().padLeft(2, '0'),
                       label: 'Menit',
+                    ),
+                    const SizedBox(width: 8),
+                    _CountdownBox(
+                      value: seconds.toString().padLeft(2, '0'),
+                      label: 'Detik',
                     ),
                   ],
                 ),
@@ -507,7 +674,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               color: TaklukColors.tint,
               shape: BoxShape.circle,
             ),
-            child: const Icon(LucideIcons.gift, color: TaklukColors.primary, size: 22),
+            child: const Icon(
+              LucideIcons.gift,
+              color: TaklukColors.primary,
+              size: 22,
+            ),
           ),
           const SizedBox(width: 14),
           Expanded(
@@ -575,9 +746,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   String _formatRupiah(int value) {
     return value.toString().replaceAllMapped(
-          RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'),
-          (match) => '${match[1]}.',
-        );
+      RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'),
+      (match) => '${match[1]}.',
+    );
   }
 
   Widget _sectionHeader(String title, {IconData? icon}) {
@@ -638,7 +809,11 @@ class _CountdownBox extends StatelessWidget {
         const SizedBox(height: 2),
         Text(
           label,
-          style: const TextStyle(fontFamily: 'Poppins', fontSize: 10, color: TaklukColors.muted),
+          style: const TextStyle(
+            fontFamily: 'Poppins',
+            fontSize: 10,
+            color: TaklukColors.muted,
+          ),
         ),
       ],
     );
@@ -654,13 +829,17 @@ class _CourseCard extends StatefulWidget {
   State<_CourseCard> createState() => _CourseCardState();
 }
 
-class _CourseCardState extends State<_CourseCard> with SingleTickerProviderStateMixin {
+class _CourseCardState extends State<_CourseCard>
+    with SingleTickerProviderStateMixin {
   late AnimationController _controller;
 
   @override
   void initState() {
     super.initState();
-    _controller = AnimationController(vsync: this, duration: const Duration(milliseconds: 100));
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 100),
+    );
   }
 
   @override
@@ -768,13 +947,17 @@ class _HubInfoCard extends StatefulWidget {
   State<_HubInfoCard> createState() => _HubInfoCardState();
 }
 
-class _HubInfoCardState extends State<_HubInfoCard> with SingleTickerProviderStateMixin {
+class _HubInfoCardState extends State<_HubInfoCard>
+    with SingleTickerProviderStateMixin {
   late AnimationController _ctrl;
 
   @override
   void initState() {
     super.initState();
-    _ctrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 100));
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 100),
+    );
   }
 
   @override
@@ -866,4 +1049,3 @@ class _HubInfoCardState extends State<_HubInfoCard> with SingleTickerProviderSta
     );
   }
 }
-

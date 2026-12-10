@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:math';
+import 'package:chewie/chewie.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_markdown/flutter_markdown.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:video_player/video_player.dart';
@@ -42,10 +43,17 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   bool _isPlaying = true;
   double _currentPositionSec = 0;
   double _playbackSpeed = 1.0;
-  VideoPlayerController? _videoController;
-  Timer? _playbackTimer;
   Timer? _watermarkTimer;
   Timer? _heartbeatTimer;
+
+  // Pemutar video sungguhan (Signed HLS Bunny.net).
+  VideoPlayerController? _videoController;
+  ChewieController? _chewieController;
+  bool _playerInitializing = false;
+  String? _playerError;
+  int _lastSyncedSecond = -1;
+  bool _completionSynced = false;
+  Timer? _streamRefreshTimer;
 
   // Watermark position
   double _watermarkX = 0.2;
@@ -119,11 +127,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
             await ref.read(videoPlaybackProvider(widget.videoId).future);
         if (!mounted) return;
         setState(() => _playback = playback);
-
-        // Inisialisasi video player HLS jika ada stream URL
-        if (playback.hlsStreamUrl.isNotEmpty) {
-          unawaited(_initVideoPlayer(playback.hlsStreamUrl, lastPosition));
-        }
+        await _initPlayer(playback);
       } on ApiException catch (error) {
         if (!mounted) return;
         if (error.isPaymentRequired) {
@@ -149,68 +153,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     }
   }
 
-  Future<void> _initVideoPlayer(String streamUrl, int startSec) async {
-    if (streamUrl.isEmpty) return;
-    try {
-      final uri = Uri.tryParse(streamUrl);
-      if (uri == null) return;
-      final controller = VideoPlayerController.networkUrl(uri);
-      await controller.initialize();
-      if (!mounted) {
-        await controller.dispose();
-        return;
-      }
-      _videoController?.dispose();
-      _videoController = controller;
-
-      if (startSec > 0) {
-        await _videoController!.seekTo(Duration(seconds: startSec));
-      }
-      await _videoController!.setPlaybackSpeed(_playbackSpeed);
-      await _videoController!.play();
-
-      _videoController!.addListener(() {
-        if (!mounted || _videoController == null) return;
-        final value = _videoController!.value;
-        if (value.isInitialized) {
-          final pos = value.position.inSeconds.toDouble();
-          final isPlaying = value.isPlaying;
-          if ((pos - _currentPositionSec).abs() > 0.5 || isPlaying != _isPlaying) {
-            setState(() {
-              _currentPositionSec = pos;
-              _isPlaying = isPlaying;
-            });
-          }
-        }
-      });
-
-      setState(() {});
-    } catch (e) {
-      debugPrint('Video player HLS fallback ke simulated mode: $e');
-    }
-  }
-
-  void _togglePlayPause() {
-    if (_videoController != null && _videoController!.value.isInitialized) {
-      if (_videoController!.value.isPlaying) {
-        _videoController!.pause();
-      } else {
-        _videoController!.play();
-      }
-    } else {
-      setState(() => _isPlaying = !_isPlaying);
-    }
-  }
-
-  void _seekTo(double seconds) {
-    final maxSec = (_video?.durationSeconds ?? 0).toDouble();
-    final target = seconds.clamp(0.0, maxSec);
-    setState(() => _currentPositionSec = target);
-    if (_videoController != null && _videoController!.value.isInitialized) {
-      _videoController!.seekTo(Duration(seconds: target.toInt()));
-    }
-  }
-
   void _skip(int deltaSec) {
     _seekTo(_currentPositionSec + deltaSec);
   }
@@ -224,27 +166,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   }
 
   void _startTimers() {
-    _playbackTimer?.cancel();
     _watermarkTimer?.cancel();
     _heartbeatTimer?.cancel();
-
-    // Playback loop (fallback jika controller HLS belum diinisialisasi)
-    _playbackTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (_videoController != null && _videoController!.value.isInitialized) {
-        return;
-      }
-      if (_isPlaying && mounted) {
-        final duration = _video?.durationSeconds ?? 0;
-        setState(() {
-          if (_currentPositionSec < duration) {
-            _currentPositionSec += 1;
-          } else {
-            _isPlaying = false;
-            _syncProgress(isCompleted: true);
-          }
-        });
-      }
-    });
 
     // Watermark random position timer (every 4 seconds)
     _watermarkTimer =
@@ -262,6 +185,214 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       const Duration(seconds: AppConstants.progressSyncIntervalSec),
       (_) => _syncProgress(),
     );
+  }
+
+  /// Memilih URL yang bisa diputar `video_player`/`chewie`.
+  /// Prioritas: Signed HLS Bunny.net, lalu `embed_player_url` bila ternyata
+  /// menunjuk langsung ke berkas media (embed iframe HTML tidak bisa diputar
+  /// native di mobile).
+  String? _resolvePlayableUrl(VideoPlaybackModel playback) {
+    final hls = playback.hlsStreamUrl.trim();
+    if (hls.isNotEmpty) return hls;
+
+    final embed = playback.embedPlayerUrl.trim();
+    if (embed.isNotEmpty &&
+        (embed.contains('.m3u8') || embed.contains('.mp4'))) {
+      return embed;
+    }
+    return null;
+  }
+
+  /// Inisialisasi `VideoPlayerController` + `ChewieController` dari Signed HLS
+  /// URL. Dipanggil saat load pertama maupun saat token 2 jam di-refresh.
+  Future<void> _initPlayer(VideoPlaybackModel playback) async {
+    final url = _resolvePlayableUrl(playback);
+
+    if (url == null) {
+      if (!mounted) return;
+      setState(() {
+        _playerInitializing = false;
+        _playerError =
+            'Signed HLS Stream belum tersedia dari server. Coba muat ulang.';
+      });
+      return;
+    }
+
+    final previousVideo = _videoController;
+    final previousChewie = _chewieController;
+
+    if (mounted) {
+      setState(() {
+        _playerInitializing = true;
+        _playerError = null;
+      });
+    }
+
+    final controller = VideoPlayerController.networkUrl(Uri.parse(url));
+    try {
+      await controller.initialize();
+      await controller.setPlaybackSpeed(_playbackSpeed);
+      if (!mounted) {
+        await controller.dispose();
+        return;
+      }
+
+      final resumeAt = _currentPositionSec.floor();
+      if (resumeAt > 0 && resumeAt < controller.value.duration.inSeconds) {
+        await controller.seekTo(Duration(seconds: resumeAt));
+      }
+      controller.addListener(_onPlayerTick);
+
+      final chewie = ChewieController(
+        videoPlayerController: controller,
+        autoPlay: true,
+        looping: false,
+        showControls: false,
+        allowFullScreen: true,
+        deviceOrientationsAfterFullScreen: DeviceOrientation.values,
+        errorBuilder: (context, message) =>
+            _buildPlayerErrorState(message, showRetry: true),
+      );
+
+      setState(() {
+        _videoController = controller;
+        _chewieController = chewie;
+        _playerInitializing = false;
+        _playerError = null;
+        _isPlaying = true;
+        _completionSynced = false;
+      });
+
+      _scheduleStreamRefresh(playback.expiresInSeconds);
+
+      // Lepas listener lama segera, lalu dispose controller-nya SETELAH frame
+      // berikutnya supaya widget Chewie lama sempat unmount dulu.
+      if (previousVideo != null && previousVideo != controller) {
+        previousVideo.removeListener(_onPlayerTick);
+      }
+      if (previousChewie != null || previousVideo != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) async {
+          previousChewie?.dispose();
+          if (previousVideo != null && previousVideo != controller) {
+            await previousVideo.dispose();
+          }
+        });
+      }
+    } catch (error) {
+      await controller.dispose();
+      if (!mounted) return;
+      setState(() {
+        _playerInitializing = false;
+        _playerError =
+            'Gagal memuat stream video. Periksa koneksi lalu coba lagi.';
+      });
+      debugPrint('Gagal inisialisasi video player: $error');
+    }
+  }
+
+  /// Sinkronisasi posisi & status putar dari controller ke UI.
+  void _onPlayerTick() {
+    final controller = _videoController;
+    if (controller == null || !controller.value.isInitialized || !mounted) {
+      return;
+    }
+
+    final position = controller.value.position.inMilliseconds / 1000.0;
+    final duration = controller.value.duration;
+    final isPlaying = controller.value.isPlaying;
+    final second = position.floor();
+    final finished = duration > Duration.zero &&
+        controller.value.position >=
+            duration - const Duration(milliseconds: 500);
+
+    if (second != _lastSyncedSecond) {
+      _lastSyncedSecond = second;
+      setState(() {
+        _currentPositionSec = position;
+        _isPlaying = isPlaying;
+      });
+    } else if (_isPlaying != isPlaying) {
+      setState(() => _isPlaying = isPlaying);
+    }
+
+    if (finished && !_completionSynced) {
+      _completionSynced = true;
+      _syncProgress(isCompleted: true);
+    }
+  }
+
+  Future<void> _togglePlayPause() async {
+    final controller = _videoController;
+    if (controller == null || !controller.value.isInitialized) return;
+
+    if (controller.value.isPlaying) {
+      await controller.pause();
+    } else {
+      if (controller.value.duration > Duration.zero &&
+          controller.value.position >= controller.value.duration) {
+        await controller.seekTo(Duration.zero);
+      }
+      await controller.play();
+    }
+    if (mounted) setState(() => _isPlaying = controller.value.isPlaying);
+  }
+
+  Future<void> _seekTo(double seconds) async {
+    final controller = _videoController;
+    if (controller == null || !controller.value.isInitialized) {
+      if (mounted) setState(() => _currentPositionSec = seconds);
+      return;
+    }
+    await controller.seekTo(Duration(seconds: seconds.round()));
+    if (mounted) setState(() => _currentPositionSec = seconds);
+  }
+
+  double get _totalDurationSec {
+    final controllerDuration = _videoController?.value.duration.inSeconds ?? 0;
+    if (controllerDuration > 0) return controllerDuration.toDouble();
+    return (_video?.durationSeconds ?? 0).toDouble();
+  }
+
+  /// Refresh signed URL sebelum token Bunny.net (2 jam) kedaluwarsa.
+  void _scheduleStreamRefresh(int expiresInSeconds) {
+    _streamRefreshTimer?.cancel();
+    if (expiresInSeconds <= 0) return;
+
+    final margin =
+        expiresInSeconds > 600 ? 300 : (expiresInSeconds * 0.2).floor();
+    final effective =
+        (expiresInSeconds - margin).clamp(30, expiresInSeconds).toInt();
+    _streamRefreshTimer =
+        Timer(Duration(seconds: effective), _refreshPlayback);
+  }
+
+  Future<void> _refreshPlayback() async {
+    if (!mounted) return;
+    setState(() {
+      _playerInitializing = true;
+      _playerError = null;
+    });
+
+    try {
+      ref.invalidate(videoPlaybackProvider(widget.videoId));
+      final playback =
+          await ref.read(videoPlaybackProvider(widget.videoId).future);
+      if (!mounted) return;
+      setState(() => _playback = playback);
+      await _initPlayer(playback);
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _playerInitializing = false;
+        _playerError = error.message;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _playerInitializing = false;
+        _playerError = 'Gagal memuat ulang stream video.';
+      });
+    }
   }
 
   Future<void> _syncProgress({bool isCompleted = false}) async {
@@ -313,11 +444,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   @override
   void dispose() {
     unawaited(_syncProgress());
-    _playbackTimer?.cancel();
     _watermarkTimer?.cancel();
     _heartbeatTimer?.cancel();
+    _streamRefreshTimer?.cancel();
     _captureSubscription?.cancel();
     _bookmarkAnimCtrl.dispose();
+    _videoController?.removeListener(_onPlayerTick);
+    _chewieController?.dispose();
     _videoController?.dispose();
     ScreenSecurity.disableSecureMode();
     super.dispose();
@@ -327,6 +460,125 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     final m = seconds ~/ 60;
     final s = seconds % 60;
     return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
+  }
+
+  /// Bagian dalam kotak 16:9 — memilih antara state terkunci, loading, error,
+  /// atau video HLS sungguhan.
+  Widget _buildVideoSurface(BuildContext context) {
+    if (_isLocked) {
+      return Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              LucideIcons.lock,
+              color: Colors.white.withOpacity(0.35),
+              size: 40,
+            ),
+            const SizedBox(height: 10),
+            Text(
+              'Materi khusus pelanggan Takluk',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontFamily: 'Poppins',
+                fontSize: 12,
+                color: Colors.white.withOpacity(0.6),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (_playerError != null) {
+      return _buildPlayerErrorState(_playerError!);
+    }
+
+    if (_playerInitializing ||
+        _videoController == null ||
+        _chewieController == null) {
+      return Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text(
+              _currentVideo.courseSymbol ?? '∫',
+              style: TextStyle(
+                fontSize: 48,
+                color: Colors.white.withOpacity(0.18),
+                fontWeight: FontWeight.w300,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              _playback == null
+                  ? 'Menyiapkan Signed HLS Stream…'
+                  : 'Streaming HLS Terenkripsi • aktif ${(_playback!.expiresInSeconds / 60).round()} menit',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontFamily: 'Poppins',
+                fontSize: 12,
+                color: Colors.white.withOpacity(0.5),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Chewie(controller: _chewieController!);
+  }
+
+  Widget _buildPlayerErrorState(String message, {bool showRetry = true}) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(
+              LucideIcons.alertTriangle,
+              color: TaklukColors.accent,
+              size: 28,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              message,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontFamily: 'Poppins',
+                fontSize: 11,
+                color: Colors.white.withOpacity(0.75),
+              ),
+            ),
+            if (showRetry) ...[
+              const SizedBox(height: 12),
+              GestureDetector(
+                onTap: _refreshPlayback,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withOpacity(0.35),
+                    borderRadius: BorderRadius.circular(50),
+                    border: Border.all(color: Colors.white38),
+                  ),
+                  child: const Text(
+                    'Muat Ulang Stream',
+                    style: TextStyle(
+                      fontFamily: 'Poppins',
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
   }
 
   @override
@@ -391,47 +643,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
             aspectRatio: 16 / 9,
             child: Stack(
               children: [
-                // Video Surface: Real VideoPlayer if initialized, or gradient fallback
+                // Video Surface — diputar langsung dari Signed HLS Bunny.net
                 Positioned.fill(
-                  child: (_videoController != null && _videoController!.value.isInitialized)
-                      ? Center(
-                          child: AspectRatio(
-                            aspectRatio: _videoController!.value.aspectRatio,
-                            child: VideoPlayer(_videoController!),
-                          ),
-                        )
-                      : Container(
-                          color: Colors.black,
-                          child: Center(
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Text(
-                                  _currentVideo.courseSymbol ?? '∫',
-                                  style: TextStyle(
-                                    fontSize: 48,
-                                    color: Colors.white.withOpacity(0.18),
-                                    fontWeight: FontWeight.w300,
-                                  ),
-                                ),
-                                const SizedBox(height: 8),
-                                Text(
-                                  _isLocked
-                                      ? 'Materi khusus pelanggan Takluk'
-                                      : _playback == null
-                                          ? 'Menyiapkan Signed HLS Stream…'
-                                          : 'Streaming HLS Terenkripsi • aktif ${(_playback!.expiresInSeconds / 60).round()} menit',
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    fontFamily: 'Poppins',
-                                    fontSize: 12,
-                                    color: Colors.white.withOpacity(0.5),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
+                  child: ColoredBox(
+                    color: Colors.black,
+                    child: _buildVideoSurface(context),
+                  ),
                 ),
 
                 // DRM Protection Badge
@@ -561,10 +778,15 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                               thumbColor: TaklukColors.accent,
                             ),
                             child: Slider(
-                              value: _currentPositionSec.clamp(0, _currentVideo.durationSeconds.toDouble()),
+                              value: _currentPositionSec
+                                  .clamp(0, _totalDurationSec)
+                                  .toDouble(),
                               min: 0,
-                              max: _currentVideo.durationSeconds.toDouble(),
-                              onChanged: (val) => _seekTo(val),
+                              max: _totalDurationSec <= 0 ? 1 : _totalDurationSec,
+                              onChanged: (val) {
+                                setState(() => _currentPositionSec = val);
+                              },
+                              onChangeEnd: _seekTo,
                             ),
                           ),
                           Row(
@@ -603,7 +825,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                                   ),
                                   const SizedBox(width: 12),
                                   Text(
-                                    '${_formatTime(_currentPositionSec.toInt())} / ${_formatTime(_currentVideo.durationSeconds)}',
+                                    '${_formatTime(_currentPositionSec.toInt())} / ${_formatTime(_totalDurationSec.toInt())}',
                                     style: const TextStyle(
                                       fontFamily: 'Poppins',
                                       fontSize: 11,
@@ -617,7 +839,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                                   GestureDetector(
                                     onTap: _cycleSpeed,
                                     child: Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                        vertical: 2,
+                                      ),
                                       decoration: BoxDecoration(
                                         color: Colors.white24,
                                         borderRadius: BorderRadius.circular(4),
@@ -635,13 +860,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                                   ),
                                   const SizedBox(width: 12),
                                   GestureDetector(
-                                    onTap: () {
-                                      TaklukToast.show(
-                                        context,
-                                        'Mode layar penuh terproteksi FLAG_SECURE',
-                                      );
-                                    },
-                                    child: const Icon(LucideIcons.maximize, color: Colors.white, size: 16),
+                                    onTap: () =>
+                                        _chewieController?.enterFullScreen(),
+                                    child: const Icon(
+                                      LucideIcons.maximize,
+                                      color: Colors.white,
+                                      size: 16,
+                                    ),
                                   ),
                                 ],
                               ),

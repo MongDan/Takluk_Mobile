@@ -6,17 +6,26 @@ import '../config/app_config.dart';
 import '../constants/app_constants.dart';
 
 final secureStorageProvider = Provider<FlutterSecureStorage>((ref) {
-  return const FlutterSecureStorage();
+  // Default flutter_secure_storage (Android): aman & tidak butuh keystore
+  // EncryptedSharedPreferences. Jangan pakai resetOnError: true karena bisa
+  // menghapus token saat terjadi error sekali.
+  return const FlutterSecureStorage(
+    aOptions: AndroidOptions(
+      encryptedSharedPreferences: false,
+      resetOnError: false,
+    ),
+  );
 });
 
 /// Dio client tunggal untuk seluruh aplikasi.
 ///
-/// `baseUrl` diambil dari [AppConfig.apiBaseUrl] sehingga pergantian alamat
-/// backend cukup dilakukan di satu tempat.
+/// `baseUrl` dibaca ulang dari [AppConfig.apiBaseUrl] pada setiap request
+/// (lewat [BaseUrlInterceptor]), jadi pergantian alamat backend cukup diatur
+/// di satu tempat dan langsung berlaku tanpa restart. Untuk perangkat fisik,
+/// gunakan `--dart-define=API_BASE_URL=http://<IP>:3000`.
 final dioClientProvider = Provider<Dio>((ref) {
   final dio = Dio(
     BaseOptions(
-      baseUrl: AppConfig.apiBaseUrl,
       connectTimeout: AppConfig.apiTimeout,
       receiveTimeout: AppConfig.apiTimeout,
       sendTimeout: AppConfig.apiTimeout,
@@ -27,9 +36,14 @@ final dioClientProvider = Provider<Dio>((ref) {
     ),
   );
 
+  // Base URL dibaca ulang di SETIAP request dari AppConfig, sehingga
+  // pergantian alamat backend langsung berlaku tanpa restart aplikasi.
+  dio.interceptors.add(BaseUrlInterceptor());
+
   dio.interceptors.add(AuthInterceptor(ref));
 
   if (kDebugMode) {
+    debugPrint('⇢ API Base URL: ${AppConfig.apiBaseUrl}');
     dio.interceptors.add(
       LogInterceptor(
         requestBody: true,
@@ -41,6 +55,18 @@ final dioClientProvider = Provider<Dio>((ref) {
 
   return dio;
 });
+
+/// Menempelkan `baseUrl` terbaru dari [AppConfig.apiBaseUrl] ke setiap request.
+class BaseUrlInterceptor extends Interceptor {
+  @override
+  void onRequest(
+    RequestOptions options,
+    RequestInterceptorHandler handler,
+  ) {
+    options.baseUrl = AppConfig.apiBaseUrl;
+    handler.next(options);
+  }
+}
 
 /// Menyisipkan `Authorization: Bearer <JWT>` dan `X-Device-ID` pada setiap
 /// request yang membutuhkannya (Single Device Binding).
@@ -54,9 +80,19 @@ class AuthInterceptor extends Interceptor {
     RequestOptions options,
     RequestInterceptorHandler handler,
   ) async {
-    final storage = _ref.read(secureStorageProvider);
-    final token = await storage.read(key: StorageKeys.jwtToken);
-    final deviceId = await storage.read(key: StorageKeys.deviceId);
+    String? token;
+    String? deviceId;
+    try {
+      final storage = _ref.read(secureStorageProvider);
+      token = await storage.read(key: StorageKeys.jwtToken);
+      deviceId = await storage.read(key: StorageKeys.deviceId);
+    } catch (e) {
+      // Kegagalan membaca penyimpanan lokal TIDAK boleh menggagalkan request.
+      // Request tanpa token tetap boleh berjalan (mis. request-otp).
+      if (kDebugMode) {
+        debugPrint('⚠ AuthInterceptor: baca secure storage gagal: $e');
+      }
+    }
 
     if (token != null && token.isNotEmpty) {
       options.headers['Authorization'] = 'Bearer $token';

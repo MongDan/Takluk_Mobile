@@ -37,6 +37,12 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
   String? _error;
   Timer? _debounce;
 
+  /// Apakah user sedang memakai pencarian / filter apa pun.
+  bool get _hasActiveFilter =>
+      _searchController.text.trim().isNotEmpty ||
+      _selectedCourseId != null ||
+      _selectedCategory != null;
+
   @override
   void initState() {
     super.initState();
@@ -59,19 +65,25 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
       );
       if (!mounted) return;
       setState(() {
-        _results = results;
+        // Backend hanya boleh menampilkan video yang sudah published.
+        _results = results.where((video) => video.isPublished).toList();
         _isLoading = false;
       });
     } catch (error) {
       if (!mounted) return;
       setState(() {
         _isLoading = false;
-        _error = error.toString();
+        _error = error is ApiException
+            ? error.message
+            : 'Gagal memuat katalog materi. Periksa koneksi lalu coba lagi.';
       });
     }
   }
 
-  Future<void> _toggleBookmark(VideoModel video, bool currentlyBookmarked) async {
+  Future<void> _toggleBookmark(
+    VideoModel video,
+    bool currentlyBookmarked,
+  ) async {
     try {
       await ref
           .read(progressRepositoryProvider)
@@ -81,7 +93,9 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
       if (mounted) {
         TaklukToast.show(
           context,
-          currentlyBookmarked ? 'Dihapus dari Bookmark' : 'Disimpan ke Bookmark',
+          currentlyBookmarked
+              ? 'Dihapus dari Bookmark'
+              : 'Disimpan ke Bookmark',
         );
       }
     } on ApiException catch (error) {
@@ -133,7 +147,11 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
               child: TextField(
                 controller: _searchController,
                 onChanged: _onQueryChanged,
-                style: const TextStyle(fontFamily: 'Poppins', fontSize: 14, color: TaklukColors.ink),
+                style: const TextStyle(
+                  fontFamily: 'Poppins',
+                  fontSize: 14,
+                  color: TaklukColors.ink,
+                ),
                 decoration: InputDecoration(
                   hintText: 'Cari materi, dosen, atau kampus (UNRI, UIN)…',
                   hintStyle: TextStyle(
@@ -141,7 +159,11 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
                     fontSize: 14,
                     color: TaklukColors.muted.withOpacity(0.6),
                   ),
-                  prefixIcon: const Icon(LucideIcons.search, size: 18, color: TaklukColors.muted),
+                  prefixIcon: const Icon(
+                    LucideIcons.search,
+                    size: 18,
+                    color: TaklukColors.muted,
+                  ),
                   suffixIcon: _searchController.text.isNotEmpty
                       ? IconButton(
                           icon: const Icon(LucideIcons.x, size: 16),
@@ -170,17 +192,21 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
                     },
                   ),
                   const SizedBox(width: 8),
-                  ...courses.map((c) => Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: TaklukChip(
-                      label: '${c.symbol} ${c.title}',
-                      isActive: _selectedCourseId == c.id,
-                      onTap: () {
-                        _selectedCourseId = _selectedCourseId == c.id ? null : c.id;
-                        _performSearch();
-                      },
+                  ...courses.map(
+                    (c) => Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: TaklukChip(
+                        label: '${c.symbol} ${c.title}',
+                        isActive: _selectedCourseId == c.id,
+                        onTap: () {
+                          _selectedCourseId = _selectedCourseId == c.id
+                              ? null
+                              : c.id;
+                          _performSearch();
+                        },
+                      ),
                     ),
-                  )),
+                  ),
                 ],
               ),
             ),
@@ -200,17 +226,19 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
                     },
                   ),
                   const SizedBox(width: 8),
-                  ...VideoCategory.values.map((c) => Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: TaklukChip(
-                      label: c.label,
-                      isActive: _selectedCategory == c,
-                      onTap: () {
-                        _selectedCategory = _selectedCategory == c ? null : c;
-                        _performSearch();
-                      },
+                  ...VideoCategory.values.map(
+                    (c) => Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: TaklukChip(
+                        label: c.label,
+                        isActive: _selectedCategory == c,
+                        onTap: () {
+                          _selectedCategory = _selectedCategory == c ? null : c;
+                          _performSearch();
+                        },
+                      ),
                     ),
-                  )),
+                  ),
                 ],
               ),
             ),
@@ -219,40 +247,59 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
               child: _isLoading
                   ? TaklukShimmer.videoRows(count: 6)
                   : _error != null
-                      ? EmptyState(
-                          icon: LucideIcons.wifiOff,
-                          title: 'Gagal Memuat Materi',
-                          subtitle: _error!,
-                          actionLabel: 'Coba Lagi',
-                          onAction: _performSearch,
-                        )
-                      : _results.isEmpty
                   ? EmptyState(
-                      icon: LucideIcons.searchX,
-                      title: 'Materi Tidak Ditemukan',
-                      subtitle: 'Coba ganti kata kunci atau reset filter mata kuliah di atas',
-                      actionLabel: 'Reset Pencarian',
-                      onAction: () {
-                        setState(() {
-                          _searchController.clear();
-                          _selectedCourseId = null;
-                          _selectedCategory = null;
-                          _performSearch();
-                        });
-                      },
+                      icon: LucideIcons.wifiOff,
+                      title: 'Gagal Memuat Materi',
+                      subtitle: _error!,
+                      actionLabel: 'Coba Lagi',
+                      onAction: _performSearch,
+                    )
+                  : _results.isEmpty
+                  ? EmptyState(
+                      useLottie: true,
+                      icon: _hasActiveFilter
+                          ? LucideIcons.searchX
+                          : LucideIcons.bookOpen,
+                      title: _hasActiveFilter
+                          ? 'Materi Tidak Ditemukan'
+                          : 'Katalog Masih Kosong',
+                      subtitle: _hasActiveFilter
+                          ? 'Coba ganti kata kunci atau reset filter mata kuliah di atas'
+                          : 'Belum ada video yang dipublikasikan tutor. Materi baru akan muncul di sini setelah siap.',
+                      actionLabel:
+                          _hasActiveFilter ? 'Reset Pencarian' : 'Muat Ulang',
+                      onAction: _hasActiveFilter
+                          ? () {
+                              setState(() {
+                                _searchController.clear();
+                                _selectedCourseId = null;
+                                _selectedCategory = null;
+                                _performSearch();
+                              });
+                            }
+                          : _performSearch,
                     )
                   : ListView.builder(
-                      padding: const EdgeInsets.fromLTRB(20, 0, 20, TaklukSpacing.bottomSafe),
+                      padding: const EdgeInsets.fromLTRB(
+                        20,
+                        0,
+                        20,
+                        TaklukSpacing.bottomSafe,
+                      ),
                       itemCount: _results.length,
                       itemBuilder: (context, index) {
                         final video = _results[index];
-                        final isBookmarked = bookmarks.any((w) => w.videoId == video.id);
+                        final isBookmarked = bookmarks.any(
+                          (w) => w.videoId == video.id,
+                        );
                         return VideoRowCard(
                           title: video.title,
-                          subtitle: '${video.courseName} • ${video.category.label}',
+                          subtitle:
+                              '${video.courseName} • ${video.category.label}',
                           duration: video.formattedDuration,
                           symbol: video.courseSymbol ?? '',
-                          isLocked: !video.isFree && !(user?.isSubscribed ?? false),
+                          isLocked:
+                              !video.isFree && !(user?.isSubscribed ?? false),
                           isFree: video.isFree,
                           isBookmarked: isBookmarked,
                           onTap: () {
@@ -274,4 +321,3 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
     );
   }
 }
-

@@ -10,10 +10,15 @@ class ApiException implements Exception {
   final String message;
   final int? statusCode;
 
+  /// Pengecualian teknologi asli (mis. `SocketException`, `HandshakeException`)
+  /// bila ada — membantu diagnosa penyebab sesungguhnya.
+  final Object? cause;
+
   const ApiException({
     required this.code,
     required this.message,
     this.statusCode,
+    this.cause,
   });
 
   bool get isUnauthorized => statusCode == 401;
@@ -42,6 +47,7 @@ class ApiException implements Exception {
               ? 'Terjadi kesalahan pada server Takluk.'
               : message,
           statusCode: response?.statusCode,
+          cause: error.error,
         );
       }
     }
@@ -51,16 +57,47 @@ class ApiException implements Exception {
       case DioExceptionType.sendTimeout:
       case DioExceptionType.receiveTimeout:
       case DioExceptionType.transformTimeout:
-        return const ApiException(
+        return ApiException(
           code: 'CONNECTION_TIMEOUT',
           message: 'Koneksi ke server Takluk terlalu lama. Coba lagi ya!',
+          cause: error.error,
         );
       case DioExceptionType.connectionError:
-      case DioExceptionType.unknown:
-        return const ApiException(
+        return ApiException(
           code: 'NETWORK_ERROR',
           message:
-              'Tidak dapat terhubung ke server Takluk. Periksa koneksi internet kamu ya!',
+              'Tidak dapat terhubung ke server Takluk. Periksa koneksi '
+              'internet perangkat, matikan VPN/proxy bila aktif, lalu coba lagi.',
+          cause: error.error,
+        );
+      case DioExceptionType.unknown:
+        // `unknown` bisa berupa error socket (jaringan) ATAU kendala lain
+        // (mis. error di plugin/interceptor). Jangan menyesatkan pengguna
+        // sebagai masalah internet bila ini bukan koneksi.
+        final causeText = error.error?.toString() ?? '';
+        // Deteksi berbasis teks agar aman di semua platform
+        // (tanpa ketergantungan dart:io yang tidak tersedia di web).
+        final isGenuineNetwork =
+            causeText.contains('SocketException') ||
+            causeText.contains('Failed host lookup') ||
+            causeText.contains('Connection refused') ||
+            causeText.contains('HandshakeException') ||
+            causeText.contains('network is unreachable') ||
+            causeText.contains('ClientException');
+        if (isGenuineNetwork) {
+          return ApiException(
+            code: 'NETWORK_ERROR',
+            message:
+                'Tidak dapat terhubung ke server Takluk. Periksa koneksi '
+                'internet perangkat, matikan VPN/proxy bila aktif, lalu coba lagi.',
+            cause: error.error,
+          );
+        }
+        return ApiException(
+          code: 'INTERNAL_ERROR',
+          message: 'Terjadi kendala teknis aplikasi. Coba mulai ulang aplikasi, '
+              'atau laporkan bila masalah berlanjut.',
+          cause: error.error,
         );
       case DioExceptionType.cancel:
         return const ApiException(
@@ -68,15 +105,17 @@ class ApiException implements Exception {
           message: 'Permintaan dibatalkan.',
         );
       case DioExceptionType.badCertificate:
-        return const ApiException(
+        return ApiException(
           code: 'BAD_CERTIFICATE',
-          message: 'Sertifikat server tidak valid.',
+          message: 'Sertifikat keamanan server tidak valid di perangkat ini.',
+          cause: error.error,
         );
       case DioExceptionType.badResponse:
         return ApiException(
           code: 'API_ERROR',
           message: 'Server Takluk mengembalikan respons yang tidak dikenali.',
           statusCode: response?.statusCode,
+          cause: error.error,
         );
     }
   }

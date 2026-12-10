@@ -5,8 +5,8 @@ class AppConstants {
   // Assets
   static const String splashLogoAsset = 'assets/images/logotakluk.jpeg';
 
-  // Pricing (sama dengan backend: Rp25.000/bulan)
-  static const int subscriptionPrice = 25000;
+  // Pricing (sama dengan backend: Rp20.000/bulan)
+  static const int subscriptionPrice = 20000;
   static const int qrisTimerMinutes = 15;
 
   // Video
@@ -18,10 +18,6 @@ class AppConstants {
   static const int otpLength = 6;
   static const int otpExpiryMinutes = 5;
   static const int otpMaxAttempts = 5;
-
-  // Akun demo (seed backend)
-  static const String demoEmail = 'aisyah@takluk.dev';
-  static const String demoOtp = '123456';
 
   // Layout
   static const double bottomBarHeight = 112;
@@ -36,4 +32,3 @@ class StorageKeys {
   static const String deviceId = 'device_id';
   static const String userJson = 'user_json';
 }
-

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../../../../core/constants/app_constants.dart';
@@ -43,7 +44,6 @@ class AuthState {
   }
 }
 
-
 final authProvider = StateNotifierProvider<AuthNotifier, AuthState>((ref) {
   return AuthNotifier(
     ref.watch(authRepositoryProvider),
@@ -58,7 +58,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
   final DeviceInfoService _deviceInfo;
 
   AuthNotifier(this._repository, this._storage, this._deviceInfo)
-      : super(const AuthState());
+    : super(const AuthState());
 
   /// Memulihkan sesi dari token JWT yang tersimpan, lalu menyegarkan profil
   /// dari `GET /api/profile/me`.
@@ -105,18 +105,18 @@ class AuthNotifier extends StateNotifier<AuthState> {
     state = state.copyWith(status: AuthStatus.loading, errorMessage: null);
     try {
       await _repository.requestOtp(email);
-      state = state.copyWith(
-        status: AuthStatus.unauthenticated,
-        otpSent: true,
-      );
+      state = state.copyWith(status: AuthStatus.unauthenticated, otpSent: true);
       return true;
     } on ApiException catch (error) {
+      debugPrint('⚠ requestOtp gagal: [${error.code}] ${error.message}'
+          '${error.cause != null ? ' | cause: ${error.cause}' : ''}');
       state = state.copyWith(
         status: AuthStatus.error,
         errorMessage: error.message,
       );
       return false;
-    } catch (_) {
+    } catch (e) {
+      debugPrint('⚠ requestOtp exception tak terduga: $e');
       state = state.copyWith(
         status: AuthStatus.error,
         errorMessage: 'Gagal mengirim OTP. Coba lagi.',
@@ -146,43 +146,46 @@ class AuthNotifier extends StateNotifier<AuthState> {
         semester: semester,
       );
 
-      await _storage.write(key: StorageKeys.jwtToken, value: session.token);
-      await _storage.write(key: StorageKeys.deviceId, value: deviceId);
+      // Menyimpan sesi bersifat sekunder: kegagalan penyimpanan lokal TIDAK
+      // boleh menggagalkan autentikasi yang sebenarnya sudah berhasil.
+      try {
+        await _storage.write(key: StorageKeys.jwtToken, value: session.token);
+        await _storage.write(key: StorageKeys.deviceId, value: deviceId);
+      } catch (e) {
+        debugPrint('⚠ verifyOtp: gagal menyimpan sesi lokal: $e');
+      }
 
       // Profil lengkap (referral code, masa aktif, dll) diambil dari backend.
       var user = session.user;
       try {
         user = await _repository.fetchProfile();
-      } on ApiException {
-        // Tetap gunakan data dari respons verify-otp bila profil gagal dimuat.
+      } catch (e) {
+        // ApiException maupun error lain: tetap gunakan data dari
+        // respons verify-otp agar login tidak gagal karena profil.
+        if (e is ApiException) {
+          debugPrint('⚠ verifyOtp: fetchProfile gagal: [${e.code}] ${e.message}');
+        } else {
+          debugPrint('⚠ verifyOtp: fetchProfile error tak terduga: $e');
+        }
       }
 
       await _persistUser(user);
       state = AuthState(status: AuthStatus.authenticated, user: user);
       return true;
     } on ApiException catch (error) {
-      state = state.copyWith(
-        otpVerifying: false,
-        errorMessage: error.message,
-      );
+      debugPrint('⚠ verifyOtp gagal: [${error.code}] ${error.message}'
+          '${error.cause != null ? ' | cause: ${error.cause}' : ''}');
+      state = state.copyWith(otpVerifying: false, errorMessage: error.message);
       return false;
-    } catch (_) {
+    } catch (e) {
+      debugPrint('⚠ verifyOtp exception tak terduga: $e');
       state = state.copyWith(
         otpVerifying: false,
-        errorMessage: 'Verifikasi gagal. Coba lagi.',
+        errorMessage: 'Verifikasi gagal. Periksa koneksi internet lalu '
+            'coba lagi.',
       );
       return false;
     }
-  }
-
-
-  /// Masuk cepat memakai akun demo yang di-seed backend:
-  /// `aisyah@takluk.dev` + OTP `123456` (mode development).
-  Future<bool> loginAsDemo() {
-    return verifyOtp(
-      email: AppConstants.demoEmail,
-      otpCode: AppConstants.demoOtp,
-    );
   }
 
   /// Menyegarkan profil dari server (mis. setelah pembayaran sukses).
@@ -229,5 +232,3 @@ class AuthNotifier extends StateNotifier<AuthState> {
     await _storage.delete(key: StorageKeys.userJson);
   }
 }
-
-

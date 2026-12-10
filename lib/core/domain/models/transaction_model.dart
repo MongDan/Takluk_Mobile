@@ -21,7 +21,7 @@ class TransactionModel {
     required this.invoiceNumber,
     this.userId = '',
     this.voucherCode,
-    this.baseAmount = 25000,
+    this.baseAmount = 20000,
     this.discountAmount = 0,
     required this.finalAmount,
     this.paymentStatus = PaymentStatus.PENDING,
@@ -51,7 +51,7 @@ class TransactionModel {
       invoiceNumber: invoiceNumber,
       userId: pickString(json, ['user_id', 'userId'], fallback: userIdFallback),
       voucherCode: pickStringOrNull(json, ['voucher_code', 'voucherCode']),
-      baseAmount: pickInt(json, ['base_amount', 'baseAmount'], fallback: 25000),
+      baseAmount: pickInt(json, ['base_amount', 'baseAmount'], fallback: 20000),
       discountAmount: pickInt(json, ['discount_amount', 'discountAmount']),
       finalAmount: pickInt(json, ['final_amount', 'finalAmount']),
       paymentStatus: PaymentStatus.values.firstWhere(
