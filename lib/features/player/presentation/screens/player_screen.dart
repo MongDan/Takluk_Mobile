@@ -3,7 +3,6 @@ import 'dart:math';
 import 'package:chewie/chewie.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:video_player/video_player.dart';
@@ -15,6 +14,7 @@ import '../../../../core/domain/models/watch_history_model.dart';
 import '../../../../core/security/screen_security.dart';
 import '../../../../core/widgets/empty_state.dart';
 import '../../../../core/widgets/push_page_header.dart';
+import '../../../../core/widgets/takluk_math_view.dart';
 import '../../../../core/widgets/takluk_segmented_control.dart';
 import '../../../../core/widgets/takluk_toast.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
@@ -42,6 +42,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
 
   bool _isPlaying = true;
   double _currentPositionSec = 0;
+  double _playbackSpeed = 1.0;
   Timer? _watermarkTimer;
   Timer? _heartbeatTimer;
 
@@ -152,6 +153,18 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     }
   }
 
+  void _skip(int deltaSec) {
+    _seekTo(_currentPositionSec + deltaSec);
+  }
+
+  void _cycleSpeed() {
+    const speeds = [1.0, 1.25, 1.5, 2.0];
+    final nextIdx = (speeds.indexOf(_playbackSpeed) + 1) % speeds.length;
+    final newSpeed = speeds[nextIdx];
+    setState(() => _playbackSpeed = newSpeed);
+    _videoController?.setPlaybackSpeed(newSpeed);
+  }
+
   void _startTimers() {
     _watermarkTimer?.cancel();
     _heartbeatTimer?.cancel();
@@ -218,6 +231,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     final controller = VideoPlayerController.networkUrl(Uri.parse(url));
     try {
       await controller.initialize();
+      await controller.setPlaybackSpeed(_playbackSpeed);
       if (!mounted) {
         await controller.dispose();
         return;
@@ -780,12 +794,33 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                             children: [
                               Row(
                                 children: [
+                                  // Skip -10s
+                                  GestureDetector(
+                                    onTap: () => _skip(-10),
+                                    child: const Icon(
+                                      LucideIcons.rotateCcw,
+                                      color: Colors.white,
+                                      size: 17,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  // Play / Pause
                                   GestureDetector(
                                     onTap: _togglePlayPause,
                                     child: Icon(
                                       _isPlaying ? LucideIcons.pause : LucideIcons.play,
                                       color: Colors.white,
                                       size: 20,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  // Skip +10s
+                                  GestureDetector(
+                                    onTap: () => _skip(10),
+                                    child: const Icon(
+                                      LucideIcons.rotateCw,
+                                      color: Colors.white,
+                                      size: 17,
                                     ),
                                   ),
                                   const SizedBox(width: 12),
@@ -801,16 +836,29 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                               ),
                               Row(
                                 children: [
-                                  Text(
-                                    '${(_videoController?.value.playbackSpeed ?? 1.0).toStringAsFixed(1)}x',
-                                    style: TextStyle(
-                                      fontFamily: 'Poppins',
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w600,
-                                      color: Colors.white.withOpacity(0.8),
+                                  GestureDetector(
+                                    onTap: _cycleSpeed,
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                        vertical: 2,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: Colors.white24,
+                                        borderRadius: BorderRadius.circular(4),
+                                      ),
+                                      child: Text(
+                                        '${_playbackSpeed}x',
+                                        style: TextStyle(
+                                          fontFamily: 'Poppins',
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w600,
+                                          color: Colors.white.withOpacity(0.9),
+                                        ),
+                                      ),
                                     ),
                                   ),
-                                  const SizedBox(width: 14),
+                                  const SizedBox(width: 12),
                                   GestureDetector(
                                     onTap: () =>
                                         _chewieController?.enterFullScreen(),
@@ -1013,14 +1061,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           borderRadius: TaklukRadius.cardBR,
           border: Border.all(color: TaklukColors.line),
         ),
-        child: MarkdownBody(
-          data: markdown,
-          styleSheet: MarkdownStyleSheet(
-            h1: const TextStyle(fontFamily: 'Poppins', fontSize: 18, fontWeight: FontWeight.w700, color: TaklukColors.ink),
-            h2: const TextStyle(fontFamily: 'Poppins', fontSize: 16, fontWeight: FontWeight.w700, color: TaklukColors.ink),
-            h3: const TextStyle(fontFamily: 'Poppins', fontSize: 14, fontWeight: FontWeight.w600, color: TaklukColors.ink),
-            p: const TextStyle(fontFamily: 'Poppins', fontSize: 13, color: TaklukColors.ink, height: 1.5),
-            code: const TextStyle(fontFamily: 'monospace', fontSize: 12, backgroundColor: TaklukColors.tint),
+        child: TaklukMathView(
+          text: markdown,
+          textStyle: const TextStyle(
+            fontFamily: 'Poppins',
+            fontSize: 13,
+            color: TaklukColors.ink,
+            height: 1.6,
           ),
         ),
       ),

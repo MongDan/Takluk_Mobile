@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -333,7 +333,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
       children: [
         TaklukInput(
           label: 'Email Terdaftar',
-          hint: 'aisyah@demo.takluk.id',
+          hint: 'aisyah@takluktest.dev',
           controller: _loginEmailController,
           keyboardType: TextInputType.emailAddress,
           errorText: _loginEmailError,
@@ -537,7 +537,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
           textAlign: TextAlign.center,
           style: TextStyle(
             fontFamily: 'Poppins',
-            fontSize: 20,
+            fontSize: 22,
             fontWeight: FontWeight.w700,
             color: TaklukColors.ink,
           ),
@@ -667,13 +667,46 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
             ),
           ),
         ],
+
         const SizedBox(height: 24),
         TaklukButton(
           label: 'Verifikasi & Masuk',
           onPressed: authState.otpVerifying ? null : _handleVerifyOtp,
           isLoading: authState.otpVerifying,
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 14),
+
+        // Kirim ulang OTP
+        Center(
+          child: TextButton(
+            onPressed: () async {
+              final success = await ref
+                  .read(authProvider.notifier)
+                  .requestOtp(_currentEmail);
+              if (!mounted) return;
+              if (success) {
+                TaklukToast.show(context, 'Kode OTP baru telah dikirimkan!');
+              } else {
+                TaklukToast.show(
+                  context,
+                  ref.read(authProvider).errorMessage ?? 'Gagal mengirim ulang OTP',
+                  isError: true,
+                );
+              }
+            },
+            child: const Text(
+              'Belum menerima kode? Kirim Ulang',
+              style: TextStyle(
+                fontFamily: 'Poppins',
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: TaklukColors.primary,
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+
         Center(
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
